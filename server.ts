@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import dotenv from 'dotenv';
@@ -6,7 +7,12 @@ import express, { type Request, type Response } from 'express';
 import { createServer as createViteServer } from 'vite';
 import { db } from './src/db/index.ts';
 import { users } from './src/db/schema.ts';
-import { type AuthRequest, requireAuth } from './src/middleware/auth.ts';
+import { getOrCreateUser } from './src/db/users.ts';
+import {
+  type AuthRequest,
+  createSessionToken,
+  requireAuth,
+} from './src/middleware/auth.ts';
 import { EXCEPTION_CATALOG, LedgerBaseException } from './src/server/exceptions.ts';
 import { ledgerService } from './src/server/ledgerEngine.ts';
 
@@ -81,6 +87,46 @@ async function handleLedgerError(
 // Health check
 app.get('/api/health', (_req: Request, res: Response) => {
   res.json({ status: 'ok', service: 'LedgerX Banking Engine' });
+});
+
+// Email / Demo session sign-in
+app.post('/api/auth/session', async (req: Request, res: Response) => {
+  try {
+    const rawEmail = String(req.body?.email ?? '').trim().toLowerCase();
+    const rawName = String(req.body?.displayName ?? '').trim();
+
+    if (!rawEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail) || rawEmail.length > 120) {
+      return res.status(400).json({
+        error: 'Please enter a valid email address.',
+      });
+    }
+
+    if (rawName && (rawName.length < 2 || rawName.length > 80)) {
+      return res.status(400).json({
+        error: 'Name must be between 2 and 80 characters.',
+      });
+    }
+
+    const uid = `local-${crypto.createHash('sha256').update(rawEmail).digest('hex').slice(0, 20)}`;
+    const dbUser = await getOrCreateUser(uid, rawEmail, rawName || undefined);
+    await ledgerService.bootstrapStarterAccountsIfEmpty(
+      dbUser.id,
+      dbUser.displayName
+    );
+
+    const token = createSessionToken({
+      uid: dbUser.uid,
+      email: dbUser.email,
+      displayName: dbUser.displayName,
+    });
+
+    return res.json({ token, user: dbUser });
+  } catch (error) {
+    console.error('Failed to create sign-in session:', error);
+    return res.status(500).json({
+      error: 'Unable to sign you in right now. Please try again.',
+    });
+  }
 });
 
 // Current authenticated user + automatic starter account bootstrap

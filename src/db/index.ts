@@ -1,12 +1,18 @@
-import { drizzle } from 'drizzle-orm/node-postgres';
+import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
+import { createMockDrizzleDb } from './mockDb.ts';
 import * as schema from './schema.ts';
 
 declare global {
   var _postgresPool: Pool | undefined;
 }
 
-export const createPool = () => {
+const hasSqlConfig = Boolean(process.env.SQL_HOST && process.env.SQL_DB_NAME);
+
+export const createPool = (): Pool | null => {
+  if (!hasSqlConfig) {
+    return null;
+  }
   if (!global._postgresPool) {
     global._postgresPool = new Pool({
       host: process.env.SQL_HOST,
@@ -25,5 +31,15 @@ export const createPool = () => {
 };
 
 const pool = createPool();
-export const db = drizzle(pool, { schema });
-export { pool };
+
+let db: NodePgDatabase<typeof schema>;
+if (pool) {
+  db = drizzle(pool, { schema });
+} else {
+  console.warn(
+    '[AI Studio] Cloud SQL (SQL_HOST) not configured — using in-memory Drizzle fallback'
+  );
+  db = createMockDrizzleDb();
+}
+
+export { db, pool };

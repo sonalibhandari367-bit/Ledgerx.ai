@@ -33,7 +33,11 @@ import {
   TransactionModal,
   type TransactionMode,
 } from './components/TransactionModal.tsx';
-import { api } from './lib/api.ts';
+import {
+  api,
+  getStoredSessionToken,
+  setStoredSessionToken,
+} from './lib/api.ts';
 import { auth, googleAuthProvider } from './lib/firebase.ts';
 import type {
   AnalyticsPayload,
@@ -156,47 +160,126 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    let active = true;
+
+    const restoreLocalSession = async () => {
+      const token = getStoredSessionToken();
+      if (!token) return false;
+      setLoadingData(true);
+      try {
+        const meRes = await api.get('/auth/me');
+        if (!active) return true;
+        setDbUser(meRes.data.user);
+        await refreshWorkspace();
+        return true;
+      } catch {
+        setStoredSessionToken(null);
+        return false;
+      } finally {
+        if (active) setLoadingData(false);
+      }
+    };
+
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      if (!active) return;
       setFirebaseUser(user);
       if (user) {
+        setStoredSessionToken(null);
         setLoadingData(true);
         try {
           const meRes = await api.get('/auth/me');
+          if (!active) return;
           setDbUser(meRes.data.user);
           await refreshWorkspace();
         } catch (err) {
           console.error('Failed to bootstrap authenticated workspace:', err);
-          setDataError(
-            "We couldn't load your accounts right now. Please click Try Again."
-          );
+          if (active) {
+            setDataError(
+              "We couldn't load your accounts right now. Please click Try Again."
+            );
+          }
         } finally {
-          setLoadingData(false);
+          if (active) {
+            setLoadingData(false);
+            setAuthReady(true);
+          }
         }
-      } else {
+        return;
+      }
+
+      const restored = await restoreLocalSession();
+      if (!restored && active) {
         setDbUser(null);
         setAccounts([]);
         setTransactions([]);
         setAnalytics(null);
         setExceptionLogs([]);
       }
-      setAuthReady(true);
+      if (active) setAuthReady(true);
     });
-    return () => unsubscribe();
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, [refreshWorkspace]);
 
-  const handleSignIn = async () => {
+  const handleEmailSignIn = async (email: string, displayName?: string) => {
+    setAuthError(null);
+    setLoadingData(true);
+    try {
+      const res = await api.post('/auth/session', { email, displayName });
+      setStoredSessionToken(res.data.token);
+      setDbUser(res.data.user);
+      await refreshWorkspace();
+    } catch (err: unknown) {
+      setStoredSessionToken(null);
+      const axiosMsg = (err as { response?: { data?: { error?: string } } })
+        ?.response?.data?.error;
+      setAuthError(
+        axiosMsg || 'Unable to sign in with that email. Please try again.'
+      );
+    } finally {
+      setLoadingData(false);
+    }
+  };
+
+  const handleDemoSignIn = async () => {
+    await handleEmailSignIn('demo@ledgerx.app', 'Demo Account Holder');
+  };
+
+  const handleGoogleSignIn = async () => {
     setAuthError(null);
     try {
       await signInWithPopup(auth, googleAuthProvider);
     } catch (err: unknown) {
-      const msg =
-        err instanceof Error ? err.message : 'Google sign-in could not complete.';
-      setAuthError(msg);
+      const raw = err instanceof Error ? err.message : '';
+      if (
+        raw.includes('unauthorized-domain') ||
+        raw.includes('popup-blocked') ||
+        raw.includes('popup-closed-by-user')
+      ) {
+        setAuthError(
+          'Google sign-in popup could not complete in this preview window. Please use Sign in with Email or Try Demo Account above.'
+        );
+      } else {
+        setAuthError(
+          'Google sign-in could not complete. Please use Sign in with Email or Try Demo Account above.'
+        );
+      }
     }
   };
 
   const handleSignOut = async () => {
-    await signOut(auth);
+    setStoredSessionToken(null);
+    setDbUser(null);
+    setAccounts([]);
+    setTransactions([]);
+    setAnalytics(null);
+    setExceptionLogs([]);
+    if (auth.currentUser) {
+      await signOut(auth);
+    }
   };
 
   const showToast = (msg: string) => {
@@ -226,12 +309,20 @@ export default function App() {
     );
   }
 
-  if (!firebaseUser) {
-    return <SignInView onSignIn={handleSignIn} error={authError} />;
+  if (!dbUser && !firebaseUser) {
+    return (
+      <SignInView
+        onEmailSignIn={handleEmailSignIn}
+        onDemoSignIn={handleDemoSignIn}
+        onGoogleSignIn={handleGoogleSignIn}
+        error={authError}
+      />
+    );
   }
 
   const fullName =
-    dbUser?.displayName || firebaseUser.displayName || 'there';
+    dbUser?.displayName || firebaseUser?.displayName || 'Account Holder';
+  const userEmail = dbUser?.email || firebaseUser?.email || '';
   const firstName = fullName.split(' ')[0] || 'there';
   const userInitial = (firstName[0] || 'L').toUpperCase();
 
@@ -351,7 +442,7 @@ export default function App() {
                   {fullName}
                 </p>
                 <p className="text-[11px] text-slate-400 truncate">
-                  {dbUser?.email || firebaseUser.email}
+                  {userEmail}
                 </p>
               </div>
             </div>
@@ -407,7 +498,7 @@ export default function App() {
                     {fullName}
                   </p>
                   <p className="text-[11px] text-slate-400 truncate">
-                    {dbUser?.email || firebaseUser.email}
+                    {userEmail}
                   </p>
                 </div>
                 <button
