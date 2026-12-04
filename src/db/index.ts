@@ -1,16 +1,19 @@
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
-import { Pool } from 'pg';
+import pg from 'pg';
 import { createMockDrizzleDb } from './mockDb.ts';
 import * as schema from './schema.ts';
 
+const { Pool } = pg;
+type PgPool = InstanceType<typeof Pool>;
+
 declare global {
-  var _postgresPool: Pool | undefined;
+  var _postgresPool: PgPool | undefined;
 }
 
 const databaseUrl = process.env.DATABASE_URL || process.env.POSTGRES_URL;
 const hasCloudSqlConfig = Boolean(process.env.SQL_HOST && process.env.SQL_DB_NAME);
 
-export const createPool = (): Pool | null => {
+export const createPool = (): PgPool | null => {
   if (!databaseUrl && !hasCloudSqlConfig) {
     return null;
   }
