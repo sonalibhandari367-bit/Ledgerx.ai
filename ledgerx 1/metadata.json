@@ -1,0 +1,6 @@
+{
+  "name": "LedgerX",
+  "description": "Full-stack banking ledger management system demonstrating OOP architecture, ACID financial processing, analytics, and structured custom exception handling.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
