@@ -234,11 +234,19 @@ export default function App() {
       await refreshWorkspace();
     } catch (err: unknown) {
       setStoredSessionToken(null);
-      const axiosMsg = (err as { response?: { data?: { error?: string } } })
-        ?.response?.data?.error;
-      setAuthError(
-        axiosMsg || 'Unable to sign in with that email. Please try again.'
-      );
+      const rawError = (
+        err as { response?: { data?: { error?: unknown; message?: unknown } } }
+      )?.response?.data?.error;
+      const fallbackMessage = (
+        err as { response?: { data?: { error?: { message?: unknown } } } }
+      )?.response?.data?.error?.message;
+      const msg =
+        typeof rawError === 'string'
+          ? rawError
+          : typeof fallbackMessage === 'string'
+            ? fallbackMessage
+            : 'Unable to sign in right now. Please try again.';
+      setAuthError(msg);
     } finally {
       setLoadingData(false);
     }

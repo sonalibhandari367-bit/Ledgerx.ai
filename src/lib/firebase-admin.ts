@@ -1,15 +1,12 @@
-import { readFileSync } from 'node:fs';
 import { getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
+import firebaseConfig from '../../firebase-applet-config.json' with { type: 'json' };
 
-const firebaseConfig = JSON.parse(
-  readFileSync(new URL('../../firebase-applet-config.json', import.meta.url), 'utf-8')
-) as { projectId: string };
+const projectId =
+  process.env.FIREBASE_PROJECT_ID || firebaseConfig?.projectId;
 
 if (!getApps().length) {
-  initializeApp({
-    projectId: firebaseConfig.projectId,
-  });
+  initializeApp(projectId ? { projectId } : undefined);
 }
 
 export const adminAuth = getAuth();

@@ -1,10 +1,12 @@
 import crypto from 'node:crypto';
+import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import { eq } from 'drizzle-orm';
 import express, { type Request, type Response } from 'express';
-import { db } from '../db/index.ts';
+import { db, pool } from '../db/index.ts';
 import { users } from '../db/schema.ts';
 import { getOrCreateUser } from '../db/users.ts';
 import {
@@ -171,6 +173,12 @@ app.patch(
 // Accounts
 app.get('/api/accounts', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
+    if (!pool) {
+      await ledgerService.bootstrapStarterAccountsIfEmpty(
+        req.dbUser!.id,
+        req.dbUser!.displayName
+      );
+    }
     const list = await ledgerService.listAccounts(req.dbUser!.id);
     res.json({ accounts: list });
   } catch (error) {
@@ -460,14 +468,23 @@ app.get('/api/openapi.json', (_req: Request, res: Response) => {
 
 app.get('/api/python-reference', async (_req: Request, res: Response) => {
   try {
-    let code: string;
-    try {
-      const pyUrl = new URL('../../python/ledger_exceptions.py', import.meta.url);
-      code = await fs.readFile(pyUrl, 'utf-8');
-    } catch {
-      const pyPath = path.resolve(process.cwd(), 'python', 'ledger_exceptions.py');
-      code = await fs.readFile(pyPath, 'utf-8');
+    const candidates = [
+      path.resolve(process.cwd(), 'python', 'ledger_exceptions.py'),
+    ];
+    if (typeof import.meta?.url === 'string') {
+      const baseDir = path.dirname(fileURLToPath(import.meta.url));
+      candidates.push(
+        path.resolve(baseDir, '..', 'python', 'ledger_exceptions.py'),
+        path.resolve(baseDir, '..', '..', 'python', 'ledger_exceptions.py')
+      );
     }
+    const found = candidates.find((p) => existsSync(p));
+    if (!found) {
+      return res
+        .status(404)
+        .json({ error: 'Python reference module not found.' });
+    }
+    const code = await fs.readFile(found, 'utf-8');
     res.json({ filename: 'python/ledger_exceptions.py', code });
   } catch (error) {
     console.error('Failed to read Python reference module:', error);
